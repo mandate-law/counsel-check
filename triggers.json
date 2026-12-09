@@ -10,7 +10,7 @@
     {"id": "ai.feature", "category": "AI", "trigger": "Launching any AI feature: insights, summaries, suggestions, chat, or a companion."},
     {"id": "ai.provider", "category": "AI", "trigger": "Switching or adding a model provider, or changing its data-retention or training settings."},
     {"id": "ai.prompt_data", "category": "AI", "trigger": "Sending a new category of user data into prompts, especially health, financial, location, or minors' data."},
-    {"id": "ai.decisions", "category": "AI", "trigger": "Using model output to make or influence decisions about people: employment, credit, housing, insurance, health care, education."},
+    {"id": "ai.decisions", "category": "AI", "trigger": "Using model output to make or materially influence decisions about people: employment, credit, housing, insurance, health care, education, or public benefits. These can be consequential decisions (Colorado), significant decisions (California), automated employment decision tools (New York City), or high-risk uses (EU AI Act), even when a person makes the final call."},
     {"id": "ai.training", "category": "AI", "trigger": "Fine-tuning or evaluating models on user data."},
     {"id": "agent.new_action", "category": "Agent actions", "trigger": "Letting the agent take a new kind of action for users: send, post, buy, book, file, delete, or run code."},
     {"id": "agent.remove_confirmation", "category": "Agent actions", "trigger": "Removing or relaxing a confirmation step, or adding standing or scheduled instructions."},
