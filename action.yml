@@ -18,7 +18,7 @@ inputs:
     description: Also screen the pull request title and description (or push commit messages) for triggers.
     default: "true"
   fail-on-match:
-    description: Fail the job when a trigger matches, so the pull request can't merge until someone reviews it.
+    description: Fail the job when a trigger matches or the change is too large to screen in full, so the pull request can't merge until someone reviews it.
     default: "false"
   reviewed-label:
     description: With fail-on-match, a pull request with this label passes. Add it after legal review, then re-run the job.

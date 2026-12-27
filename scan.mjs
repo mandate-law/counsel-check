@@ -102,12 +102,20 @@ export function scanText(text, triggerIds, triggers = []) {
 
 const md = (s) => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 
-export function buildReport(triggers, code, prose, { source = "", unread = 0, siteUrl = "https://mandatelaw.ai" } = {}) {
+// What the check couldn't read because the change is too large, in plain words, or "" if it read everything.
+export function unreadNote(unread = 0, capped = false) {
+  const out = [];
+  if (unread) out.push(`The change is too large to read in full: ${unread} changed file${unread === 1 ? " wasn't" : "s weren't"} screened. Check ${unread === 1 ? "it" : "them"} by hand.`);
+  if (capped) out.push("GitHub lists only the first 300 files of a push, so any others weren't screened. Check them by hand.");
+  return out.join(" ");
+}
+
+export function buildReport(triggers, code, prose, { source = "", incomplete = "", siteUrl = "https://mandatelaw.ai" } = {}) {
   const list = triggers.triggers || [];
   const ids = list.map((t) => t.id).filter((id) => code.has(id) || prose.has(id));
   const out = [MARKER, "### Counsel check", ""];
   if (!ids.length) {
-    out.push("No counsel triggers detected in this change's code or description.", "");
+    out.push(`No counsel triggers detected in this change's ${incomplete ? "description or the files that could be read" : "code or description"}.`, "");
   } else {
     out.push(`This change may touch **${ids.length}** counsel trigger${ids.length === 1 ? "" : "s"}. A match means legal review is recommended before the matching part ships; the rest of the change can go ahead.`, "");
     out.push("| Trigger | What it covers | Found |", "|---|---|---|");
@@ -120,7 +128,7 @@ export function buildReport(triggers, code, prose, { source = "", unread = 0, si
     out.push("");
     if (ids.includes("incident")) out.push("> **Possible security incident or unauthorized agent action.** Contact counsel now, not at the next release.", "");
   }
-  if (unread) out.push(`${unread} changed file${unread === 1 ? " was" : "s were"} too large to read and ${unread === 1 ? "wasn't" : "weren't"} screened. Check ${unread === 1 ? "it" : "them"} by hand.`, "");
+  if (incomplete) out.push(`> **Not fully screened.** ${incomplete}`, "");
   const unseen = list.filter((t) => !CODE_RULES[t.id] && !prose.has(t.id));
   if (unseen.length) {
     out.push("<details><summary>Triggers code can't show: check these by hand</summary>", "");

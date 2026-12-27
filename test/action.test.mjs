@@ -177,7 +177,22 @@ test("a diff too large for GitHub is read file by file, and unreadable files are
     : req.url.includes("/comments") ? [200, []] : null) });
   assert.equal(r.code, 0, r.log);
   assert.match(r.output, /payments\.new/);
-  assert.match(r.summary, /1 changed file was too large to read/);
+  assert.match(r.summary, /Not fully screened.*1 changed file wasn't screened/);
+});
+
+test("files past GitHub's list limit are reported, commented on, and held", async () => {
+  const list = [{ filename: "a.ts", status: "added", changes: 1, patch: "@@ -0,0 +1,1 @@\n+ok" }, { filename: "package-lock.json", status: "modified", changes: 50000 }];
+  const routes = (req) => (isDiff(req) ? [406, {}] : req.url.includes("/pulls/7/files") ? [200, list] : req.url === "/repos/o/r/pulls/7" ? [200, { labels: [] }] : req.url.includes("/comments") ? [200, []] : null);
+  const r = await run({ routes, pr: { changed_files: 102 } });
+  assert.equal(r.code, 0, r.log);
+  assert.match(r.output, /matched=false/);
+  assert.match(r.summary, /100 changed files weren't screened/);
+  assert.equal(r.calls.filter((c) => c.method === "POST").length, 1, "it comments even with no match");
+  assert.equal((await run({ routes, pr: { changed_files: 102 }, inputs: { "fail-on-match": "true" } })).code, 1);
+  // A large lock file alone is skipped on purpose, so it isn't reported as unread.
+  const clean = await run({ routes, pr: { changed_files: 2 }, inputs: { "fail-on-match": "true" } });
+  assert.equal(clean.code, 0, clean.log);
+  assert.doesNotMatch(clean.summary, /Not fully screened/);
 });
 
 test("if the check can't run, it warns, and fails the job only with fail-on-match", async () => {

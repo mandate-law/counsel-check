@@ -31,7 +31,7 @@ No checkout step is needed.
 - **Telltale code** on added lines: model calls, replay sample rates, stored-card charges (`off_session`), location, camera, microphone, and contacts permission strings, OAuth scopes for Gmail, Calendar, and Drive, fine-tuning jobs, and settings that remove confirmation steps.
 - **The pull request's title and description** (or commit messages on push), screened for every trigger, including ones code can't show, like fundraising or a security incident. Words that usually mean something else in a pull request, such as a memory leak or a minor version, are ignored. For pull requests opened by bots, only the title is screened, because dependency bots paste in other projects' release notes.
 
-Lock files, vendored and build folders, and removed lines are ignored. If a file is too large for GitHub to show its changes, the report says so. The full rules are in [`rules.mjs`](rules.mjs).
+Lock files, vendored and build folders, and removed lines are ignored. If a change is too large to read in full, such as a very large file or more than 3,000 changed files, the report says how much wasn't screened. The full rules are in [`rules.mjs`](rules.mjs).
 
 ## Options
 
@@ -40,7 +40,7 @@ Lock files, vendored and build folders, and removed lines are ignored. If a file
 | `triggers-file` | `.counsel/triggers.json` | Your tailored trigger list. If the file doesn't exist, the bundled template is used. |
 | `comment` | `true` | Post and update one pull request comment when something matches. |
 | `scan-description` | `true` | Also screen the pull request's title and description. |
-| `fail-on-match` | `false` | Fail the job on a match. See [Hold merges](#hold-merges-until-review). |
+| `fail-on-match` | `false` | Fail the job on a match, or if the change couldn't be fully screened. See [Hold merges](#hold-merges-until-review). |
 | `reviewed-label` | `counsel-reviewed` | With `fail-on-match`, a pull request with this label passes. |
 | `github-token` | the workflow token | Token used to read the diff and comment. |
 
@@ -61,7 +61,7 @@ To tailor the triggers, copy [`triggers.json`](triggers.json) to `.counsel/trigg
 
 ## Hold merges until review
 
-1. Set `fail-on-match: true`, so the job fails when something matches.
+1. Set `fail-on-match: true`, so the job fails when something matches or when the change is too large to screen in full.
 2. In the repository's settings, make `counsel-check` a required status check for your main branch. Without this, the check shows as failed but the merge button still works. On GitHub's free plan, required checks are enforced only in public repositories. Private ones need a paid plan.
 3. After legal review, add a `counsel-reviewed` label to the pull request (create it the first time) and re-run the job. It then passes.
 

@@ -3,7 +3,8 @@
 // GitHub API with the workflow's own token, and sends nothing anywhere else. No dependencies.
 
 import { readFile, appendFile } from "node:fs/promises";
-import { parseDiff, scanDiff, scanText, buildReport, MARKER } from "./scan.mjs";
+import { parseDiff, scanDiff, scanText, buildReport, unreadNote, MARKER } from "./scan.mjs";
+import { SKIP_FILES } from "./rules.mjs";
 
 const input = (name, fallback = "") => (process.env[`INPUT_${name.toUpperCase()}`] ?? fallback).trim() || fallback;
 const truthy = (v) => /^(true|yes|1|on)$/i.test(String(v));
@@ -29,7 +30,8 @@ function parseTriggers(text) {
 
 // The diff as text. GitHub refuses very large diffs (over 300 files or 20,000 lines), so fall back to the file
 // list, which has each file's patch. Files too large to have a patch are counted and reported, not ignored.
-async function loadDiff(diffPath, filesPath) {
+// The list stops at 3,000 files for a pull request (`total` says how many there are) and 300 for a push.
+async function loadDiff(diffPath, filesPath, total) {
   try { return { diff: await gh(diffPath, { accept: "application/vnd.github.diff" }), unread: 0 }; } catch (e) { if (e.status !== 406 && e.status !== 422) throw e; }
   const files = [];
   for (let page = 1; page <= 30; page++) {
@@ -38,10 +40,12 @@ async function loadDiff(diffPath, filesPath) {
     files.push(...batch);
     if (!Array.isArray(r) || batch.length < 100) break;
   }
-  const changed = files.filter((f) => f.status !== "removed" && f.changes > 0);
+  const changed = files.filter((f) => f.status !== "removed" && f.changes > 0 && !SKIP_FILES.some((re) => re.test(f.filename)));
+  const unlisted = total ? Math.max(0, total - files.length) : 0;
   return {
     diff: changed.filter((f) => f.patch).map((f) => `diff --git a/${f.filename} b/${f.filename}\n+++ b/${f.filename}\n${f.patch}\n`).join(""),
-    unread: changed.filter((f) => !f.patch).length,
+    unread: changed.filter((f) => !f.patch).length + unlisted,
+    capped: !total && files.length >= 300,
   };
 }
 
@@ -76,18 +80,18 @@ async function upsertComment(number, body) {
 async function main() {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
   const pr = event.pull_request;
-  let diff, unread, ref, prose = "", number;
+  let diff, unread, capped, ref, prose = "", number;
   if (pr) {
     number = pr.number;
     ref = pr.head.sha;
     // Dependency bots paste other projects' release notes into the description, so screen only their titles.
     prose = pr.user?.type === "Bot" ? pr.title || "" : `${pr.title || ""}\n${pr.body || ""}`;
-    ({ diff, unread } = await loadDiff(`/repos/${repo}/pulls/${number}`, `/repos/${repo}/pulls/${number}/files`));
+    ({ diff, unread } = await loadDiff(`/repos/${repo}/pulls/${number}`, `/repos/${repo}/pulls/${number}/files`, pr.changed_files));
   } else if (event.before && event.after && !/^0+$/.test(event.before)) {
     ref = event.after;
     prose = (event.commits || []).map((c) => c.message).join("\n");
     const range = `/repos/${repo}/compare/${event.before}...${event.after}`;
-    ({ diff, unread } = await loadDiff(range, range));
+    ({ diff, unread, capped } = await loadDiff(range, range));
   } else {
     console.log("Counsel check runs on pull_request and push events; nothing to compare here.");
     return;
@@ -97,17 +101,18 @@ async function main() {
   const ids = (triggers.triggers || []).map((t) => t.id);
   const code = scanDiff(parseDiff(diff), ids);
   const words = truthy(input("scan-description", "true")) ? scanText(prose, ids, triggers.triggers) : new Map();
-  if (unread) console.log(`::warning::${unread} changed file${unread === 1 ? " was" : "s were"} too large to read. Check ${unread === 1 ? "it" : "them"} by hand.`);
-  const report = buildReport(triggers, code, words, { source, unread, siteUrl: "https://mandatelaw.ai" });
+  const incomplete = unreadNote(unread, capped);
+  if (incomplete) console.log(`::warning::${incomplete}`);
+  const report = buildReport(triggers, code, words, { source, incomplete, siteUrl: "https://mandatelaw.ai" });
 
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report.markdown + "\n");
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `matched=${report.matched}\ntrigger-ids=${report.ids.join(",")}\n`);
-  console.log(report.matched ? `Possible counsel triggers: ${report.ids.join(", ")}` : "No counsel triggers detected.");
+  console.log(report.matched ? `Possible counsel triggers: ${report.ids.join(", ")}` : `No counsel triggers detected${incomplete ? " in the files that could be read" : ""}.`);
 
   // Comment only when there's something to say, or to update an earlier comment to "nothing found".
   if (number && truthy(input("comment", "true"))) {
     try {
-      if (report.matched) await upsertComment(number, report.markdown);
+      if (report.matched || incomplete) await upsertComment(number, report.markdown);
       else {
         const mine = await findComment(number);
         if (mine) await gh(`/repos/${repo}/issues/comments/${mine.id}`, { method: "PATCH", body: { body: report.markdown } });
@@ -118,15 +123,15 @@ async function main() {
     }
   }
 
-  if (report.matched && truthy(input("fail-on-match", "false"))) {
+  if ((report.matched || incomplete) && truthy(input("fail-on-match", "false"))) {
     // Read the labels now rather than from the event, so re-running the job after a review picks up a new label.
     const label = input("reviewed-label", "counsel-reviewed").toLowerCase();
     const labels = number ? (await gh(`/repos/${repo}/pulls/${number}`)).labels || [] : [];
     if (labels.some((l) => l.name.toLowerCase() === label)) {
-      console.log(`::notice::Matched, but this pull request has the "${label}" label, so the job passes.`);
+      console.log(`::notice::${report.matched ? "Matched" : "Not fully screened"}, but this pull request has the "${label}" label, so the job passes.`);
       return;
     }
-    console.log(`::error::This change may touch counsel triggers: ${report.ids.join(", ")}. Get legal review before merging. Once it's cleared, add the "${label}" label and re-run this job.`);
+    console.log(`::error::${report.matched ? `This change may touch counsel triggers: ${report.ids.join(", ")}.` : "This change is too large to screen fully."} ${number ? `Get legal review before merging. Once it's cleared, add the "${label}" label and re-run this job.` : "Get legal review before it ships."}`);
     process.exitCode = 1;
   }
 }
