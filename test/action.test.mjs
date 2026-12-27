@@ -194,6 +194,26 @@ test("a broken triggers file is reported instead of silently ignored", async () 
   assert.match(r.output, /payments\.new/);
 });
 
+test("a team's own triggers are matched by their keywords", async () => {
+  const own = [{ id: "loyalty.terms", trigger: "Loyalty points", keywords: ["loyalty point*", " ", "*", 5] }, { id: "other", trigger: "Other" }];
+  assert.deepEqual([...scanText("Change how loyalty points expire", own.map((t) => t.id), own).keys()], ["loyalty.terms"]);
+  assert.equal(scanText("Fix typo", own.map((t) => t.id), own).size, 0);
+  const r = await run({ pr: { title: "Change how loyalty points expire" }, routes: (req) => (isDiff(req) ? [200, diff("a.ts", ["x"])]
+    : req.url.includes("/contents/") ? [200, { content: Buffer.from(JSON.stringify({ triggers: own })).toString("base64") }] : req.url.includes("/comments") ? [200, []] : null) });
+  assert.match(r.output, /trigger-ids=loyalty\.terms/);
+});
+
+test("the reviewed label clears a held pull request", async () => {
+  const held = (name) => (req) => (isDiff(req) ? [200, STRIPE] : req.url === "/repos/o/r/pulls/7" ? [200, { labels: [{ name }] }] : req.url.includes("/comments") ? [200, []] : null);
+  const inputs = { "fail-on-match": "true" };
+  const cleared = await run({ inputs, routes: held("Counsel-Reviewed") });
+  assert.equal(cleared.code, 0, cleared.log);
+  assert.match(cleared.output, /matched=true/);
+  const other = await run({ inputs, routes: held("bug") });
+  assert.equal(other.code, 1);
+  assert.match(other.log, /add the "counsel-reviewed" label/);
+});
+
 test("release notes pasted by dependency bots aren't screened", async () => {
   const r = await run({ pr: { title: "Bump zod to 3.23.0", body: "Release notes: adds subscriptions, billing and analytics", user: { type: "Bot" } }, routes: (req) => (isDiff(req) ? [200, diff("a.ts", ["x"])] : req.url.includes("/comments") ? [200, []] : null) });
   assert.match(r.output, /matched=false/);

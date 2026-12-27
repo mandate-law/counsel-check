@@ -96,7 +96,7 @@ async function main() {
   const { data: triggers, source } = await loadTriggers(ref);
   const ids = (triggers.triggers || []).map((t) => t.id);
   const code = scanDiff(parseDiff(diff), ids);
-  const words = truthy(input("scan-description", "true")) ? scanText(prose, ids) : new Map();
+  const words = truthy(input("scan-description", "true")) ? scanText(prose, ids, triggers.triggers) : new Map();
   if (unread) console.log(`::warning::${unread} changed file${unread === 1 ? " was" : "s were"} too large to read. Check ${unread === 1 ? "it" : "them"} by hand.`);
   const report = buildReport(triggers, code, words, { source, unread, siteUrl: "https://mandatelaw.ai" });
 
@@ -119,7 +119,14 @@ async function main() {
   }
 
   if (report.matched && truthy(input("fail-on-match", "false"))) {
-    console.log(`::error::This change may touch counsel triggers: ${report.ids.join(", ")}. Get legal review before merging, or re-run once it's cleared.`);
+    // Read the labels now rather than from the event, so re-running the job after a review picks up a new label.
+    const label = input("reviewed-label", "counsel-reviewed").toLowerCase();
+    const labels = number ? (await gh(`/repos/${repo}/pulls/${number}`)).labels || [] : [];
+    if (labels.some((l) => l.name.toLowerCase() === label)) {
+      console.log(`::notice::Matched, but this pull request has the "${label}" label, so the job passes.`);
+      return;
+    }
+    console.log(`::error::This change may touch counsel triggers: ${report.ids.join(", ")}. Get legal review before merging. Once it's cleared, add the "${label}" label and re-run this job.`);
     process.exitCode = 1;
   }
 }

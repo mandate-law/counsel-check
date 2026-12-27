@@ -5,7 +5,7 @@
 //   buildReport(triggers, code, prose, opts) -> { matched, ids, markdown }
 
 import { CODE_RULES, MANIFEST_FILES, NATIVE_PACKAGES, PROSE_IGNORE, PROSE_PATTERNS, SKIP_FILES } from "./rules.mjs";
-import { matchTriggers } from "./change-check.mjs";
+import { matchTriggers, toRegex } from "./change-check.mjs";
 
 export const MARKER = "<!-- mandate-law-counsel-check -->";
 const MAX_EVIDENCE = 3;
@@ -80,7 +80,8 @@ export function cleanProse(text) {
     .replace(/\bad[- ]hoc\b/gi, " ");
 }
 
-export function scanText(text, triggerIds) {
+// `triggers` is the trigger list itself, for the optional `keywords` a team adds to its own triggers.
+export function scanText(text, triggerIds, triggers = []) {
   const prose = cleanProse(text);
   const found = new Map();
   for (const m of matchTriggers(prose, triggerIds, Infinity)) {
@@ -90,6 +91,11 @@ export function scanText(text, triggerIds) {
   for (const id of triggerIds) for (const re of PROSE_PATTERNS[id] || []) {
     const hit = prose.match(re);
     if (hit && !found.has(id)) found.set(id, [{ why: `mentions “${hit[0].replace(/\s+/g, " ").toLowerCase()}”` }]);
+  }
+  for (const t of triggers) {
+    if (!Array.isArray(t.keywords)) continue;
+    const hits = t.keywords.filter((k) => typeof k === "string" && k.replace(/\*$/, "").trim() && toRegex(k.trim()).test(prose)).slice(0, 5);
+    if (hits.length) found.set(t.id, [...(found.get(t.id) || []), ...hits.map((k) => ({ why: `mentions “${k.trim().replace(/\*$/, "")}”` }))]);
   }
   return found;
 }

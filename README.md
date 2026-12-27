@@ -40,14 +40,32 @@ Lock files, vendored and build folders, and removed lines are ignored. If a file
 | `triggers-file` | `.counsel/triggers.json` | Your tailored trigger list. If the file doesn't exist, the bundled template is used. |
 | `comment` | `true` | Post and update one pull request comment when something matches. |
 | `scan-description` | `true` | Also screen the pull request's title and description. |
-| `fail-on-match` | `false` | Fail the job on a match, so a required check holds the merge until someone reviews it. |
+| `fail-on-match` | `false` | Fail the job on a match. See [Hold merges](#hold-merges-until-review). |
+| `reviewed-label` | `counsel-reviewed` | With `fail-on-match`, a pull request with this label passes. |
 | `github-token` | the workflow token | Token used to read the diff and comment. |
 
 Outputs: `matched` (`true` or `false`) and `trigger-ids` (comma-separated).
 
 If the check itself can't finish, it leaves a warning on the run. It fails the job only when `fail-on-match` is on, so a change isn't merged unscreened.
 
-To tailor the triggers, copy [`triggers.json`](triggers.json) to `.counsel/triggers.json` in your repository and edit it, ideally with your counsel. The action uses your copy. Code rules apply to the trigger ids they know; your own triggers are still screened against the pull request's description and listed for a person to check.
+To tailor the triggers, copy [`triggers.json`](triggers.json) to `.counsel/triggers.json` in your repository and edit it, ideally with your counsel. The action uses your copy. Code rules apply to the trigger ids they know; your own triggers are listed for a person to check. To have the action look for one in the pull request's title and description, add `keywords`. A keyword ending in `*` matches any word that starts that way:
+
+```json
+{
+  "id": "loyalty.terms",
+  "category": "Payments",
+  "trigger": "Changing how loyalty points are earned or expire.",
+  "keywords": ["loyalty point*", "rewards program"]
+}
+```
+
+## Hold merges until review
+
+1. Set `fail-on-match: true`, so the job fails when something matches.
+2. In the repository's settings, make `counsel-check` a required status check for your main branch. Without this, the check shows as failed but the merge button still works.
+3. After legal review, add a `counsel-reviewed` label to the pull request (create it the first time) and re-run the job. It then passes.
+
+The label stays when new commits are pushed, so remove it if the change grows after the review. Anyone who can label pull requests can add it.
 
 ## What a match means
 

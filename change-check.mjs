@@ -38,7 +38,7 @@ export const TRIGGER_KEYWORDS = {
 };
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const toRegex = (kw) => {
+export const toRegex = (kw) => {
   const prefix = kw.endsWith("*");
   const body = escape(prefix ? kw.slice(0, -1) : kw).replace(/\s+/g, "\\s+");
   return new RegExp(`(^|[^a-z0-9])${body}${prefix ? "" : "(?![a-z0-9])"}`, "i");

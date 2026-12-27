@@ -20,6 +20,9 @@ inputs:
   fail-on-match:
     description: Fail the job when a trigger matches, so the pull request can't merge until someone reviews it.
     default: "false"
+  reviewed-label:
+    description: With fail-on-match, a pull request with this label passes. Add it after legal review, then re-run the job.
+    default: counsel-reviewed
 outputs:
   matched:
     description: "true if any counsel trigger matched."
