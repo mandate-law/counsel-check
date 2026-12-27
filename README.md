@@ -62,7 +62,7 @@ To tailor the triggers, copy [`triggers.json`](triggers.json) to `.counsel/trigg
 ## Hold merges until review
 
 1. Set `fail-on-match: true`, so the job fails when something matches.
-2. In the repository's settings, make `counsel-check` a required status check for your main branch. Without this, the check shows as failed but the merge button still works.
+2. In the repository's settings, make `counsel-check` a required status check for your main branch. Without this, the check shows as failed but the merge button still works. On GitHub's free plan, required checks are enforced only in public repositories. Private ones need a paid plan.
 3. After legal review, add a `counsel-reviewed` label to the pull request (create it the first time) and re-run the job. It then passes.
 
 The label stays when new commits are pushed, so remove it if the change grows after the review. Anyone who can label pull requests can add it.
