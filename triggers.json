@@ -18,6 +18,7 @@
     {"id": "agent.third_party", "category": "Agent actions", "trigger": "Operating a new website or API as the user, logging in with the user's credentials, or automating a site whose terms restrict it."},
     {"id": "agent.talks_to_people", "category": "Agent actions", "trigger": "The agent calling, emailing, or messaging people who are not your users."},
     {"id": "data.secondary_use", "category": "Data use", "trigger": "Using user content for anything beyond providing the service: research, comparisons between users, aggregate datasets, marketing."},
+    {"id": "terms.change", "category": "Data use", "trigger": "Changing your privacy policy, terms of service, consent screens, or cookie banner."},
     {"id": "source.sensitive", "category": "New sources of data", "trigger": "Health, wearable, or financial-account integrations."},
     {"id": "source.device", "category": "New sources of data", "trigger": "Access to contacts, the photo library, the microphone, the camera, or location."},
     {"id": "source.integration", "category": "New sources of data", "trigger": "A new account integration (calendar, email, storage, messaging)."},

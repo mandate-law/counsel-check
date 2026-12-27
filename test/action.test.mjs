@@ -180,6 +180,12 @@ test("a diff too large for GitHub is read file by file, and unreadable files are
   assert.match(r.summary, /Not fully screened.*1 changed file wasn't screened/);
 });
 
+test("plain wording in a description matches, and everyday engineering wording doesn't", () => {
+  const ids = ["ai.feature", "ai.training", "terms.change", "accounts.deletion", "incident", "sharing"];
+  assert.deepEqual([...scanText("Train a model on user uploads and update the privacy policy", ids).keys()].sort(), ["ai.training", "terms.change"]);
+  for (const s of ["Fix memory leak in the image cache", "Clone the array before sorting", "Remove account dropdown animation", "Store logs in S3 for 7 days", "Show each other column on hover"]) assert.equal(scanText(s, ids).size, 0, s);
+});
+
 test("files past GitHub's list limit are reported, commented on, and held", async () => {
   const list = [{ filename: "a.ts", status: "added", changes: 1, patch: "@@ -0,0 +1,1 @@\n+ok" }, { filename: "package-lock.json", status: "modified", changes: 50000 }];
   const routes = (req) => (isDiff(req) ? [406, {}] : req.url.includes("/pulls/7/files") ? [200, list] : req.url === "/repos/o/r/pulls/7" ? [200, { labels: [] }] : req.url.includes("/comments") ? [200, []] : null);
