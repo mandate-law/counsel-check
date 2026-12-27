@@ -21,20 +21,54 @@ async function gh(path, { accept = "application/vnd.github+json", method = "GET"
   return accept.includes("diff") ? res.text() : res.status === 204 ? null : res.json();
 }
 
+function parseTriggers(text) {
+  const data = JSON.parse(text.replace(/^\uFEFF/, ""));
+  if (!Array.isArray(data?.triggers)) throw new Error('it has no "triggers" list');
+  return data;
+}
+
+// The diff as text. GitHub refuses very large diffs (over 300 files or 20,000 lines), so fall back to the file
+// list, which has each file's patch. Files too large to have a patch are counted and reported, not ignored.
+async function loadDiff(diffPath, filesPath) {
+  try { return { diff: await gh(diffPath, { accept: "application/vnd.github.diff" }), unread: 0 }; } catch (e) { if (e.status !== 406 && e.status !== 422) throw e; }
+  const files = [];
+  for (let page = 1; page <= 30; page++) {
+    const r = await gh(`${filesPath}?per_page=100&page=${page}`);
+    const batch = Array.isArray(r) ? r : r.files || [];
+    files.push(...batch);
+    if (!Array.isArray(r) || batch.length < 100) break;
+  }
+  const changed = files.filter((f) => f.status !== "removed" && f.changes > 0);
+  return {
+    diff: changed.filter((f) => f.patch).map((f) => `diff --git a/${f.filename} b/${f.filename}\n+++ b/${f.filename}\n${f.patch}\n`).join(""),
+    unread: changed.filter((f) => !f.patch).length,
+  };
+}
+
+async function findComment(number) {
+  for (let page = 1; ; page++) {
+    const batch = await gh(`/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`);
+    const mine = batch.find((c) => c.body?.startsWith(MARKER));
+    if (mine || batch.length < 100) return mine;
+  }
+}
+
 async function loadTriggers(ref) {
   const path = input("triggers-file", ".counsel/triggers.json");
   // A checked-out copy wins; otherwise read it from the repository at the pull request's head.
-  try { return { data: JSON.parse(await readFile(`${process.env.GITHUB_WORKSPACE || "."}/${path}`, "utf8")), source: `\`${path}\`` }; } catch {}
+  try { return { data: parseTriggers(await readFile(`${process.env.GITHUB_WORKSPACE || "."}/${path}`, "utf8")), source: `\`${path}\`` }; } catch {}
   try {
     const f = await gh(`/repos/${repo}/contents/${encodeURI(path)}?ref=${encodeURIComponent(ref)}`);
-    return { data: JSON.parse(Buffer.from(f.content, "base64").toString("utf8")), source: `\`${path}\`` };
-  } catch {}
+    return { data: parseTriggers(Buffer.from(f.content, "base64").toString("utf8")), source: `\`${path}\`` };
+  } catch (e) {
+    // No tailored file is normal. Anything else means the team's own list isn't being used, so say so.
+    if (e.status !== 404) console.log(`::warning::Couldn't use ${path} (${e.message}). Using the bundled Mandate Law template instead.`);
+  }
   return { data: JSON.parse(await readFile(new URL("./triggers.json", import.meta.url), "utf8")), source: "the Mandate Law template" };
 }
 
 async function upsertComment(number, body) {
-  const comments = await gh(`/repos/${repo}/issues/${number}/comments?per_page=100`);
-  const mine = comments.find((c) => c.body?.includes(MARKER));
+  const mine = await findComment(number);
   if (mine) await gh(`/repos/${repo}/issues/comments/${mine.id}`, { method: "PATCH", body: { body } });
   else await gh(`/repos/${repo}/issues/${number}/comments`, { method: "POST", body: { body } });
 }
@@ -42,16 +76,18 @@ async function upsertComment(number, body) {
 async function main() {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
   const pr = event.pull_request;
-  let diff, ref, prose = "", number;
+  let diff, unread, ref, prose = "", number;
   if (pr) {
     number = pr.number;
     ref = pr.head.sha;
-    prose = `${pr.title || ""}\n${pr.body || ""}`;
-    diff = await gh(`/repos/${repo}/pulls/${number}`, { accept: "application/vnd.github.diff" });
+    // Dependency bots paste other projects' release notes into the description, so screen only their titles.
+    prose = pr.user?.type === "Bot" ? pr.title || "" : `${pr.title || ""}\n${pr.body || ""}`;
+    ({ diff, unread } = await loadDiff(`/repos/${repo}/pulls/${number}`, `/repos/${repo}/pulls/${number}/files`));
   } else if (event.before && event.after && !/^0+$/.test(event.before)) {
     ref = event.after;
     prose = (event.commits || []).map((c) => c.message).join("\n");
-    diff = await gh(`/repos/${repo}/compare/${event.before}...${event.after}`, { accept: "application/vnd.github.diff" });
+    const range = `/repos/${repo}/compare/${event.before}...${event.after}`;
+    ({ diff, unread } = await loadDiff(range, range));
   } else {
     console.log("Counsel check runs on pull_request and push events; nothing to compare here.");
     return;
@@ -61,7 +97,8 @@ async function main() {
   const ids = (triggers.triggers || []).map((t) => t.id);
   const code = scanDiff(parseDiff(diff), ids);
   const words = truthy(input("scan-description", "true")) ? scanText(prose, ids) : new Map();
-  const report = buildReport(triggers, code, words, { source, siteUrl: "https://mandatelaw.ai" });
+  if (unread) console.log(`::warning::${unread} changed file${unread === 1 ? " was" : "s were"} too large to read. Check ${unread === 1 ? "it" : "them"} by hand.`);
+  const report = buildReport(triggers, code, words, { source, unread, siteUrl: "https://mandatelaw.ai" });
 
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, report.markdown + "\n");
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `matched=${report.matched}\ntrigger-ids=${report.ids.join(",")}\n`);
@@ -72,8 +109,7 @@ async function main() {
     try {
       if (report.matched) await upsertComment(number, report.markdown);
       else {
-        const comments = await gh(`/repos/${repo}/issues/${number}/comments?per_page=100`);
-        const mine = comments.find((c) => c.body?.includes(MARKER));
+        const mine = await findComment(number);
         if (mine) await gh(`/repos/${repo}/issues/comments/${mine.id}`, { method: "PATCH", body: { body: report.markdown } });
       }
     } catch (e) {
@@ -88,7 +124,9 @@ async function main() {
   }
 }
 
+// A problem with the check itself only fails the job if you asked it to hold merges (fail-on-match).
 main().catch((e) => {
-  console.log(`::error::Counsel check failed: ${e.message}`);
-  process.exitCode = 1;
+  const hold = truthy(input("fail-on-match", "false"));
+  console.log(`::${hold ? "error" : "warning"}::Counsel check couldn't finish, so this change wasn't screened: ${e.message}`);
+  if (hold) process.exitCode = 1;
 });

@@ -48,12 +48,12 @@ const COMPILED = Object.fromEntries(
 );
 
 // Returns [{ id, matched_terms }] in the order the triggers are listed, using the trigger ids given.
-export function matchTriggers(text, triggerIds) {
+export function matchTriggers(text, triggerIds, limit = 5) {
   const t = String(text || "");
   const out = [];
   for (const id of triggerIds) {
     const hits = (COMPILED[id] || []).filter(([, re]) => re.test(t)).map(([k]) => k);
-    if (hits.length) out.push({ id, matched_terms: [...new Set(hits)].slice(0, 5) });
+    if (hits.length) out.push({ id, matched_terms: [...new Set(hits)].slice(0, limit) });
   }
   return out;
 }

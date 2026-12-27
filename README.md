@@ -27,11 +27,11 @@ No checkout step is needed.
 
 ## What it checks
 
-- **Dependencies** added to manifests such as `package.json`, `requirements.txt`, `pyproject.toml`, `Podfile`, `build.gradle`, and `app.json`: AI provider SDKs, payments, analytics, session replay, ad and attribution SDKs, browser automation, telephony, marketing email and push, health and bank-data SDKs, and device-permission libraries.
+- **Dependencies** added to manifests for JavaScript, Python, iOS, Android, Flutter, Go, Rust, and Ruby, such as `package.json`, `requirements.txt`, `Podfile`, and `build.gradle`: AI provider SDKs, payments, analytics, session replay, ad and attribution SDKs, browser automation, telephony, marketing email and push, health and bank-data SDKs, and device-permission libraries.
 - **Telltale code** on added lines: model calls, replay sample rates, stored-card charges (`off_session`), location, camera, microphone, and contacts permission strings, OAuth scopes for Gmail, Calendar, and Drive, fine-tuning jobs, and settings that remove confirmation steps.
-- **The pull request's title and description** (or commit messages on push), screened for every trigger, including ones code can't show, like fundraising or a security incident.
+- **The pull request's title and description** (or commit messages on push), screened for every trigger, including ones code can't show, like fundraising or a security incident. Words that usually mean something else in a pull request, such as a memory leak or a minor version, are ignored. For pull requests opened by bots, only the title is screened, because dependency bots paste in other projects' release notes.
 
-Lock files, vendored and build folders, and removed lines are ignored. The full rules are in [`rules.mjs`](rules.mjs).
+Lock files, vendored and build folders, and removed lines are ignored. If a file is too large for GitHub to show its changes, the report says so. The full rules are in [`rules.mjs`](rules.mjs).
 
 ## Options
 
@@ -45,11 +45,17 @@ Lock files, vendored and build folders, and removed lines are ignored. The full 
 
 Outputs: `matched` (`true` or `false`) and `trigger-ids` (comma-separated).
 
+If the check itself can't finish, it leaves a warning on the run. It fails the job only when `fail-on-match` is on, so a change isn't merged unscreened.
+
 To tailor the triggers, copy [`triggers.json`](triggers.json) to `.counsel/triggers.json` in your repository and edit it, ideally with your counsel. The action uses your copy. Code rules apply to the trigger ids they know; your own triggers are still screened against the pull request's description and listed for a person to check.
 
 ## What a match means
 
 A match means the matching part of the change should get legal review before it ships. The rest of the change can go ahead. This is a keyword and pattern screen, not legal advice: it can flag a change that turns out to be fine, and it can miss one that isn't. A clean result doesn't mean a change is compliant.
+
+## Contributing
+
+If the check flagged something it shouldn't, or missed something it should have caught, open an issue with the line of code or wording. Leave out confidential details, because issues are public. To run the tests, use `node --test` (no dependencies to install).
 
 ## About
 

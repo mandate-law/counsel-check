@@ -4,7 +4,7 @@
 //   scanText(text, triggerIds)      -> Map(id -> [{ why }])                (PR title and description)
 //   buildReport(triggers, code, prose, opts) -> { matched, ids, markdown }
 
-import { CODE_RULES, MANIFEST_FILES, SKIP_FILES } from "./rules.mjs";
+import { CODE_RULES, MANIFEST_FILES, NATIVE_PACKAGES, PROSE_IGNORE, PROSE_PATTERNS, SKIP_FILES } from "./rules.mjs";
 import { matchTriggers } from "./change-check.mjs";
 
 export const MARKER = "<!-- mandate-law-counsel-check -->";
@@ -12,23 +12,25 @@ const MAX_EVIDENCE = 3;
 
 export function parseDiff(text) {
   const files = [];
-  let cur = null, n = 0;
+  let cur = null, n = 0, oldLeft = 0, newLeft = 0;
   for (const raw of String(text || "").split("\n")) {
     const line = raw.replace(/\r$/, "");
+    // Inside a hunk every line is content, even one that looks like a header (an added line "++ x" reads "+++ x").
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith("+")) { cur?.lines.push({ n, text: line.slice(1) }); n++; newLeft--; }
+      else if (line.startsWith("-")) oldLeft--;
+      else if (!line.startsWith("\\")) { n++; oldLeft--; newLeft--; }
+      continue;
+    }
     if (line.startsWith("diff --git ")) { cur = null; continue; }
     if (line.startsWith("+++ ")) {
-      const path = line.slice(4).trim();
+      const path = line.slice(4).trim().replace(/^"(.*)"$/, "$1");
       cur = path === "/dev/null" ? null : { file: path.replace(/^b\//, ""), lines: [] };
       if (cur) files.push(cur);
       continue;
     }
-    if (line.startsWith("--- ")) continue;
-    const h = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (h) { n = Number(h[1]); continue; }
-    if (!cur) continue;
-    if (line.startsWith("+")) { cur.lines.push({ n, text: line.slice(1) }); n++; }
-    else if (line.startsWith("-") || line.startsWith("\\")) { /* removed line or "no newline" marker */ }
-    else n++;
+    const h = line.match(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if (h) { oldLeft = Number(h[1] ?? 1); n = Number(h[2]); newLeft = Number(h[3] ?? 1); }
   }
   return files;
 }
@@ -49,10 +51,16 @@ export function scanDiff(files, triggerIds) {
   for (const f of files) {
     if (SKIP_FILES.some((re) => re.test(f.file))) continue;
     const manifest = MANIFEST_FILES.some((re) => re.test(f.file));
+    const npm = /(^|\/)package\.json$/.test(f.file);
     for (const { n, text } of f.lines) {
       if (text.length > 2000) continue; // minified or generated line
       for (const id of ids) {
-        if (manifest) for (const [dep, re] of DEP_REGEX[id]) if (re.test(text)) add(id, { file: f.file, line: n, why: `adds the \`${dep}\` package` });
+        if (manifest) {
+          // In package.json a package is a key ("openai": "^4"), so words in the description don't count.
+          for (const [dep, re] of DEP_REGEX[id]) if (npm ? text.includes(`"${dep}":`) : re.test(text)) add(id, { file: f.file, line: n, why: `adds the \`${dep}\` package` });
+          const native = NATIVE_PACKAGES[id] && text.match(NATIVE_PACKAGES[id]);
+          if (native) add(id, { file: f.file, line: n, why: `adds the \`${native[0]}\` package` });
+        }
         for (const re of CODE_RULES[id].patterns || []) {
           const m = text.match(re);
           if (m) add(id, { file: f.file, line: n, why: `\`${m[0].trim().slice(0, 60)}\`` });
@@ -63,15 +71,32 @@ export function scanDiff(files, triggerIds) {
   return found;
 }
 
+// Removes text people didn't write about the change: template comments, sign-off lines, and tool credits.
+export function cleanProse(text) {
+  return String(text || "")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/^\s*(co-authored-by|signed-off-by|reviewed-by|acked-by):.*$/gim, " ")
+    .replace(/^.*\bgenerated (with|by)\b.*\b(claude|copilot|codex|cursor)\b.*$/gim, " ")
+    .replace(/\bad[- ]hoc\b/gi, " ");
+}
+
 export function scanText(text, triggerIds) {
+  const prose = cleanProse(text);
   const found = new Map();
-  for (const m of matchTriggers(text, triggerIds)) found.set(m.id, m.matched_terms.map((t) => ({ why: `mentions “${t}”` })));
+  for (const m of matchTriggers(prose, triggerIds, Infinity)) {
+    const terms = m.matched_terms.filter((t) => !(PROSE_IGNORE[m.id] || []).includes(t));
+    if (terms.length) found.set(m.id, terms.slice(0, 5).map((t) => ({ why: `mentions “${t}”` })));
+  }
+  for (const id of triggerIds) for (const re of PROSE_PATTERNS[id] || []) {
+    const hit = prose.match(re);
+    if (hit && !found.has(id)) found.set(id, [{ why: `mentions “${hit[0].replace(/\s+/g, " ").toLowerCase()}”` }]);
+  }
   return found;
 }
 
 const md = (s) => String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 
-export function buildReport(triggers, code, prose, { source = "", siteUrl = "https://mandatelaw.ai" } = {}) {
+export function buildReport(triggers, code, prose, { source = "", unread = 0, siteUrl = "https://mandatelaw.ai" } = {}) {
   const list = triggers.triggers || [];
   const ids = list.map((t) => t.id).filter((id) => code.has(id) || prose.has(id));
   const out = [MARKER, "### Counsel check", ""];
@@ -89,6 +114,7 @@ export function buildReport(triggers, code, prose, { source = "", siteUrl = "htt
     out.push("");
     if (ids.includes("incident")) out.push("> **Possible security incident or unauthorized agent action.** Contact counsel now, not at the next release.", "");
   }
+  if (unread) out.push(`${unread} changed file${unread === 1 ? " was" : "s were"} too large to read and ${unread === 1 ? "wasn't" : "weren't"} screened. Check ${unread === 1 ? "it" : "them"} by hand.`, "");
   const unseen = list.filter((t) => !CODE_RULES[t.id] && !prose.has(t.id));
   if (unseen.length) {
     out.push("<details><summary>Triggers code can't show: check these by hand</summary>", "");
